@@ -1,0 +1,52 @@
+AUTOSCALED FRAUD INFERENCE ON KAFKA AND KUBERNETES
+==================================================
+
+THE PROBLEM
+-----------
+Many fraud checks run in batches, often overnight. By the time a fraudulent
+transaction is flagged, the money is already gone. Fraud has to be caught
+while the transaction is happening, which means scoring every transaction
+within milliseconds.
+
+Payment traffic is also uneven. Volume spikes during sales, holidays and
+evenings. A fixed-size system either wastes money sitting idle or falls
+behind during a spike, and a fraud check that runs minutes late is about as
+useful as a batch check.
+
+WHAT IS BEING SOLVED
+--------------------
+1. Real-time scoring. Every transaction gets a fraud risk score from a
+   machine learning model (XGBoost) as soon as it arrives.
+2. Behavioral context. The model looks at each card's recent history, not
+   just the single transaction: how many transactions in the last hour, how
+   unusual the amount is for this card, and whether the card has "travelled"
+   impossibly fast between locations.
+3. Elastic capacity. The system automatically adds scoring workers when
+   traffic spikes and removes them when it calms down, so it keeps up
+   without wasting resources.
+4. Trust over time. The model's behavior is monitored in production. If
+   incoming data starts to look different from the training data (drift),
+   an alert fires so the model can be retrained.
+
+EXPECTED RESULT
+---------------
+- A running pipeline where transactions stream in, get scored live, and
+  suspicious ones show up as alerts on a dashboard.
+- Measured model quality on held-out data (precision, recall, PR-AUC),
+  compared against a simple rules-based baseline.
+- A demonstrated autoscaling event: a traffic burst arrives, the backlog
+  grows, scoring workers scale up from 1 to as many as 12, the backlog
+  drains, and the workers scale back down. Shown on a Grafana graph.
+- Reported numbers for latency (p95), throughput per worker, and time to
+  recover from a spike.
+- The whole system starts locally with one command.
+
+HOW KAFKA AND KUBERNETES OPERATE IN THIS PROJECT
+------------------------------------------------
+Kafka:      Acts as the central nervous system, carrying every transaction,
+            score and alert as an ordered stream (per card) that the
+            services publish to and read from independently.
+
+Kubernetes: Runs and heals every component, and (through KEDA) automatically
+            scales the fraud-scoring pods up and down based on how far behind
+            they are in reading the Kafka stream.
