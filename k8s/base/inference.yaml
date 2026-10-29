@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference
+  namespace: fraud
+spec:
+  replicas: 1          # KEDA takes over scaling (see scaledobject.yaml)
+  selector: {matchLabels: {app: inference}}
+  template:
+    metadata:
+      labels: {app: inference}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: inference
+          image: fraud/inference:local
+          imagePullPolicy: Never
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "fraud-cluster-kafka-bootstrap.fraud.svc:9092"}
+            - {name: REDIS_URL, value: "redis://redis.fraud.svc:6379/0"}
+            - {name: BATCH, value: "200"}
+          ports: [{containerPort: 8000, name: metrics}]
+          readinessProbe:
+            httpGet: {path: /metrics, port: 8000}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /metrics, port: 8000}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          # The 500m CPU limit is deliberate: it caps per-pod throughput so a traffic
+          # burst creates lag and KEDA has to add pods (the point of the demo).
+          resources:
+            requests: {cpu: 150m, memory: 160Mi}
+            limits: {cpu: 500m, memory: 384Mi}

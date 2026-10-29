@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alerts-api
+  namespace: fraud
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: alerts-api}}
+  template:
+    metadata: {labels: {app: alerts-api}}
+    spec:
+      containers:
+        - name: alerts-api
+          image: fraud/alerts-api:local
+          imagePullPolicy: Never
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "fraud-cluster-kafka-bootstrap.fraud.svc:9092"}
+            - name: DATABASE_URL
+              value: "postgresql://fraud:fraud-local-dev@postgres.fraud.svc:5432/fraud"
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alerts-api
+  namespace: fraud
+spec:
+  selector: {app: alerts-api}
+  ports: [{port: 8080}]

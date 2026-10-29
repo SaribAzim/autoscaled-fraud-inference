@@ -1,0 +1,44 @@
+# 12 partitions on `transactions` = the ceiling for parallel inference pods.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: transactions
+  namespace: fraud
+  labels: {strimzi.io/cluster: fraud-cluster}
+spec:
+  partitions: 12
+  replicas: 1
+  config: {retention.ms: "86400000"}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: scores
+  namespace: fraud
+  labels: {strimzi.io/cluster: fraud-cluster}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "86400000"}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: fraud-alerts
+  namespace: fraud
+  labels: {strimzi.io/cluster: fraud-cluster}
+spec:
+  partitions: 3
+  replicas: 1
+  config: {retention.ms: "86400000"}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: transactions.dlq
+  namespace: fraud
+  labels: {strimzi.io/cluster: fraud-cluster}
+spec:
+  partitions: 1
+  replicas: 1
+  config: {retention.ms: "604800000"}

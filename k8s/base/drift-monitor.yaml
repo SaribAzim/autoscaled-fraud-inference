@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drift-monitor
+  namespace: fraud
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: drift-monitor}}
+  template:
+    metadata:
+      labels: {app: drift-monitor}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      containers:
+        - name: drift-monitor
+          image: fraud/drift-monitor:local
+          imagePullPolicy: Never
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "fraud-cluster-kafka-bootstrap.fraud.svc:9092"}
+          ports: [{containerPort: 8000, name: metrics}]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 300m, memory: 192Mi}

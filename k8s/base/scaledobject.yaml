@@ -1,0 +1,27 @@
+# KEDA scales `inference` on Kafka consumer lag instead of CPU: a pod waiting on I/O can
+# look idle while a backlog builds. max = partition count of `transactions` (12), because
+# a partition is read by at most one consumer in the group. With min=1, scale-down timing is set by
+# the HPA stabilization window below.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: inference-scaler
+  namespace: fraud
+spec:
+  scaleTargetRef:
+    name: inference
+  minReplicaCount: 1
+  maxReplicaCount: 12
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: fraud-cluster-kafka-bootstrap.fraud.svc:9092
+        consumerGroup: fraud-scorer
+        topic: transactions
+        lagThreshold: "500"
+        offsetResetPolicy: earliest
