@@ -11,13 +11,13 @@ NODES        := $(CLUSTER)-control-plane $(CLUSTER)-worker $(CLUSTER)-worker2
 RATE         ?= 6000
 DURATION     ?= 90
 
-.PHONY: help up down pause resume cluster operators images deploy status data train test lint \
+.PHONY: help up down pause resume cluster operators images deploy monitoring status data train test lint \
         burst shift logs-inference
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-up: data cluster operators images deploy  ## create the whole system from scratch
+up: data cluster operators images deploy monitoring  ## create the whole system from scratch
 
 cluster:  ## create the kind cluster if it does not exist
 	@kind get clusters | grep -qx $(CLUSTER) || kind create cluster --name $(CLUSTER) --config k8s/kind-config.yaml
@@ -43,6 +43,10 @@ deploy:  ## apply manifests and wait until the stack is ready
 	kubectl -n $(NS) wait kafkatopic --all --for=condition=Ready --timeout=120s
 	kubectl -n $(NS) rollout status deploy/redis deploy/inference deploy/alerts-api deploy/drift-monitor --timeout=240s
 	kubectl apply -f k8s/base/scaledobject.yaml
+
+monitoring:  ## Prometheus + Grafana
+	kubectl apply -k k8s/monitoring
+	kubectl -n $(NS) rollout status deploy/prometheus deploy/grafana --timeout=240s
 
 status:  ## pods, autoscaler and consumer lag
 	@kubectl -n $(NS) get pods -o wide

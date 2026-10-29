@@ -34,6 +34,7 @@ DATA = ROOT / "data" / "raw" / "transactions.csv"
 TARGET_PRECISION = 0.80
 DAY = 86400
 BASELINE_FEATURES = ["amount", "cnt_1h", "dist_home_km", "speed_kmh"]
+SCORE_EDGES = [0.001, 0.01, 0.05, 0.2, 0.5, 0.9]
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -75,13 +76,16 @@ def pick_threshold(y, score) -> float:
     return float(thr[np.argmax(f1)])
 
 
-def histogram_baseline(values: np.ndarray, bins: int = 10) -> dict:
-    """Quantile bin edges + proportions, used later for PSI."""
-    edges = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1)))
-    edges[0], edges[-1] = -np.inf, np.inf
-    counts, _ = np.histogram(values, bins=edges)
+def histogram_baseline(values: np.ndarray, bins: int = 10, edges: list[float] | None = None) -> dict:
+    """Bin edges + proportions, used later for PSI. Quantile bins unless fixed edges are given."""
+    if edges is None:
+        cuts = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1)))
+    else:
+        cuts = np.array([-np.inf, *edges, np.inf])
+    cuts[0], cuts[-1] = -np.inf, np.inf
+    counts, _ = np.histogram(values, bins=cuts)
     props = counts / counts.sum()
-    return {"edges": [None if np.isinf(e) else float(e) for e in edges], "props": props.tolist()}
+    return {"edges": [None if np.isinf(e) else float(e) for e in cuts], "props": props.tolist()}
 
 
 def main():
@@ -129,9 +133,11 @@ def main():
             "feature_importance": importance, "test_rows": len(te),
             "test_fraud_rate": float(y_te.mean())}
     (ARTIFACTS / "meta.json").write_text(json.dumps(meta, indent=2))
-    baseline = {"score": histogram_baseline(model.predict_proba(X(tr))[:, 1])}
+    # Baseline comes from the held-out validation period, not training data: a model scores
+    # data it trained on more extremely than unseen data, which would show up as false drift.
+    baseline = {"score": histogram_baseline(s_val, edges=SCORE_EDGES)}
     for name in BASELINE_FEATURES:
-        baseline[name] = histogram_baseline(tr[name].to_numpy())
+        baseline[name] = histogram_baseline(va[name].to_numpy())
     (ARTIFACTS / "baseline.json").write_text(json.dumps(baseline))
 
     # Held-out test events with precomputed scores, reused by tests and the replay recording.

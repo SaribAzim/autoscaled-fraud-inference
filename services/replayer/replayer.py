@@ -2,7 +2,7 @@
 
 Env: KAFKA_BOOTSTRAP, TOPIC, DATA_PATH, RATE (msgs/s, 0 = as fast as possible),
 DURATION (seconds, 0 = one pass), LOOP (1 = repeat the data, advancing event time),
-MODE (normal | shift), BAD_RATIO (fraction of malformed events, to exercise the DLQ).
+MODE (normal | shift), RUN_ID, BAD_RATIO (fraction of malformed events, to exercise the DLQ).
 MODE=shift distorts amounts and categories so the drift monitor has something to detect.
 """
 import csv
@@ -26,6 +26,7 @@ DURATION = float(os.environ.get("DURATION", "0"))
 LOOP = os.environ.get("LOOP", "0") == "1"
 MODE = os.environ.get("MODE", "normal")
 BAD_RATIO = float(os.environ.get("BAD_RATIO", "0.001"))
+RUN_ID = int(os.environ.get("RUN_ID", "0"))  # keeps txn_ids unique across separate replay runs
 
 running = True
 signal.signal(signal.SIGTERM, lambda *_: globals().update(running=False))
@@ -66,7 +67,7 @@ def main():
                 break
             msg = dict(r)
             msg["ts"] += loop_i * span
-            msg["txn_id"] += loop_i * 10_000_000
+            msg["txn_id"] += loop_i * 10_000_000 + RUN_ID * 10_000_000_000
             if MODE == "shift":
                 msg["amount"] = round(msg["amount"] * 3.0, 2)
                 if random.random() < 0.4:
