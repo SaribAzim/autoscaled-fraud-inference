@@ -23,14 +23,20 @@ spec:
             - {name: REDIS_URL, value: "redis://redis.fraud.svc:6379/0"}
             - {name: BATCH, value: "200"}
           ports: [{containerPort: 8000, name: metrics}]
+          # Generous timeouts: a pod running flat out at its CPU limit can be slow to answer
+          # /metrics, and killing a healthy-but-busy pod would trigger a Kafka rebalance.
           readinessProbe:
             httpGet: {path: /metrics, port: 8000}
             initialDelaySeconds: 3
             periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
           livenessProbe:
             httpGet: {path: /metrics, port: 8000}
-            initialDelaySeconds: 15
-            periodSeconds: 15
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
           # The 500m CPU limit is deliberate: it caps per-pod throughput so a traffic
           # burst creates lag and KEDA has to add pods (the point of the demo).
           resources:

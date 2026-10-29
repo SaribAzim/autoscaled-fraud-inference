@@ -73,7 +73,10 @@ def main():
     r = redis.Redis.from_url(REDIS_URL)
     consumer = Consumer({
         "bootstrap.servers": BOOT, "group.id": GROUP, "enable.auto.commit": False,
-        "auto.offset.reset": "earliest", "partition.assignment.strategy": "cooperative-sticky",
+        "auto.offset.reset": "earliest",
+        # KIP-848 group protocol: the broker coordinates assignments, so adding pods does not
+        # stop the whole group (the classic protocol stalled while KEDA added pods).
+        "group.protocol": "consumer",
         "max.poll.interval.ms": 300000,
     })
     producer = Producer({"bootstrap.servers": BOOT, "linger.ms": 10, "compression.type": "lz4"})

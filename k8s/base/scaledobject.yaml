@@ -1,7 +1,14 @@
-# KEDA scales `inference` on Kafka consumer lag instead of CPU: a pod waiting on I/O can
+# KEDA scales `inference` on Kafka signals instead of CPU: a pod waiting on I/O can
 # look idle while a backlog builds. max = partition count of `transactions` (12), because
 # a partition is read by at most one consumer in the group. With min=1, scale-down timing is set by
 # the HPA stabilization window below.
+#
+# Two triggers, and the HPA follows whichever asks for more pods:
+#  - consumer lag: reacts to a backlog (the system is behind)
+#  - incoming message rate: sizes steady load. Lag alone is not enough: once enough pods are
+#    running, lag falls near zero, which would make KEDA scale in while the load is still there.
+#    (Requires the Prometheus from k8s/monitoring.) 3000 msgs/s/pod is below the ~4000/s a pod
+#    measured at its 500m CPU limit.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -23,5 +30,10 @@ spec:
         bootstrapServers: fraud-cluster-kafka-bootstrap.fraud.svc:9092
         consumerGroup: fraud-scorer
         topic: transactions
-        lagThreshold: "500"
+        lagThreshold: "3000"
         offsetResetPolicy: earliest
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.fraud.svc:9090
+        query: sum(rate(kafka_topic_partition_current_offset{topic="transactions"}[30s]))
+        threshold: "3000"
