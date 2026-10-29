@@ -23,3 +23,10 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.3",
 ]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["frontend", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

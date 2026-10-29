@@ -52,7 +52,7 @@ class CardState:
                           separators=(",", ":"))
 
     @classmethod
-    def from_json(cls, raw: str | bytes | None) -> "CardState":
+    def from_json(cls, raw: str | bytes | None) -> CardState:
         if not raw:
             return cls()
         n, mean, m2, last_ts, last_lat, last_lon, recent = json.loads(raw)

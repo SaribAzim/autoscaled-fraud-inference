@@ -3,8 +3,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from features import (CardState, FEATURE_NAMES, compute_features, process,  # noqa: E402
-                      to_vector, validate)
+from features import (
+    FEATURE_NAMES,
+    CardState,
+    compute_features,
+    process,
+    to_vector,
+    validate,
+)
 
 
 def txn(ts, amount=20.0, lat=40.71, lon=-74.01, cat="grocery", card="c1"):

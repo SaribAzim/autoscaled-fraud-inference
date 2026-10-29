@@ -15,12 +15,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from sklearn.metrics import (average_precision_score, confusion_matrix,
-                             precision_recall_curve, precision_score,
-                             recall_score, f1_score, roc_auc_score)
+from sklearn.metrics import (
+    average_precision_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
-from features import FEATURE_NAMES, CardState, process, to_vector  # noqa: E402
+from features import FEATURE_NAMES, CardState, process, to_vector
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "ml" / "artifacts"
@@ -86,7 +92,9 @@ def main():
     feats = build_features(df)
     split = np.select([day < 40, day < 50], ["train", "val"], "test")
     tr, va, te = (feats[split == s] for s in ("train", "val", "test"))
-    X = lambda f: f[FEATURE_NAMES]  # noqa: E731
+    def X(f):
+        return f[FEATURE_NAMES]
+
     print(f"train={len(tr):,} val={len(va):,} test={len(te):,}  fraud(test)={te.is_fraud.mean():.2%}")
 
     params = dict(n_estimators=400, max_depth=6, learning_rate=0.08, subsample=0.9,
@@ -104,7 +112,7 @@ def main():
     model_m = {"pr_auc": float(average_precision_score(y_te, s_te)),
                "roc_auc": float(roc_auc_score(y_te, s_te)), **metrics_at(y_te, s_te, thr)}
     rules_m = metrics_at(y_te, rules_predict(te).astype(float), 0.5)
-    importance = sorted(zip(FEATURE_NAMES, model.feature_importances_.tolist()), key=lambda x: -x[1])
+    importance = sorted(zip(FEATURE_NAMES, model.feature_importances_.tolist(), strict=True), key=lambda x: -x[1])
 
     print(f"\nthreshold (val, precision>={TARGET_PRECISION}): {thr:.4f}  best_iter={model.best_iteration}")
     print(f"{'':10}{'PR-AUC':>8}{'ROC-AUC':>9}{'prec':>7}{'recall':>8}{'F1':>7}")
@@ -118,7 +126,7 @@ def main():
     meta = {"feature_names": FEATURE_NAMES, "threshold": thr, "target_precision": TARGET_PRECISION,
             "split_days": {"train": "0-39", "val": "40-49", "test": "50-59"},
             "test_metrics": {"xgboost": model_m, "rules": rules_m},
-            "feature_importance": importance, "test_rows": int(len(te)),
+            "feature_importance": importance, "test_rows": len(te),
             "test_fraud_rate": float(y_te.mean())}
     (ARTIFACTS / "meta.json").write_text(json.dumps(meta, indent=2))
     baseline = {"score": histogram_baseline(model.predict_proba(X(tr))[:, 1])}
