@@ -3,7 +3,8 @@
 Env: KAFKA_BOOTSTRAP, TOPIC, DATA_PATH, RATE (msgs/s, 0 = as fast as possible),
 DURATION (seconds, 0 = one pass), LOOP (1 = repeat the data, advancing event time),
 MODE (normal | shift), RUN_ID, BAD_RATIO (fraction of malformed events, to exercise the DLQ).
-MODE=shift distorts amounts and categories so the drift monitor has something to detect.
+MODE=shift triples amounts and moves 40% of payments to product C, so the drift monitor has
+something to detect. Rows are parsed with features.event_from_row, the same code training uses.
 """
 import csv
 import json
@@ -14,6 +15,7 @@ import signal
 import time
 
 from confluent_kafka import Producer
+from features import event_from_row
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s replayer %(message)s")
 log = logging.getLogger()
@@ -34,16 +36,8 @@ signal.signal(signal.SIGINT, lambda *_: globals().update(running=False))
 
 
 def load(path):
-    rows = []
     with open(path, newline="") as fh:
-        for r in csv.DictReader(fh):
-            rows.append({
-                "txn_id": int(r["txn_id"]), "ts": int(r["ts"]), "card_id": r["card_id"],
-                "merchant_id": r["merchant_id"], "category": r["category"],
-                "amount": float(r["amount"]), "lat": float(r["lat"]), "lon": float(r["lon"]),
-                "home_lat": float(r["home_lat"]), "home_lon": float(r["home_lon"]),
-                "age": int(r["age"]), "is_fraud": int(r["is_fraud"]),
-            })
+        rows = [event_from_row(r) for r in csv.DictReader(fh)]
     rows.sort(key=lambda r: (r["ts"], r["txn_id"]))
     return rows
 
@@ -71,7 +65,7 @@ def main():
             if MODE == "shift":
                 msg["amount"] = round(msg["amount"] * 3.0, 2)
                 if random.random() < 0.4:
-                    msg["category"] = "electronics"
+                    msg["category"] = "C"
             msg["sent_at"] = time.time()
             value = json.dumps(msg)
             if random.random() < BAD_RATIO:
