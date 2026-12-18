@@ -52,8 +52,8 @@ status:  ## pods, autoscaler and consumer lag
 	@kubectl -n $(NS) get pods -o wide
 	@kubectl -n $(NS) get scaledobject,hpa
 
-data:  ## generate the synthetic dataset and train the model if missing
-	@[ -f data/raw/transactions.csv ] || (cd ml && ../.venv/bin/python generate_data.py --out ../data/raw/transactions.csv)
+data:  ## prepare the real IEEE-CIS data (download it first, see README) and train the model if missing
+	@[ -f data/raw/transactions.csv ] || .venv/bin/python ml/prepare_data.py
 	@[ -f data/raw/test_scored.csv ] || .venv/bin/python ml/train.py
 
 train:  ## retrain the model
