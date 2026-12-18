@@ -118,9 +118,16 @@ def main():
     model = xgb.XGBClassifier(**params)
     model.fit(X(tr), tr.is_fraud, eval_set=[(X(va), va.is_fraud)], verbose=False)
 
-    s_val = model.predict_proba(X(va))[:, 1]
+    # Keep only the trees up to the best round. Saving the whole booster would also keep the
+    # early-stopping overshoot, which the inference pods (plain Booster.predict) would then use.
+    booster = model.get_booster()[: model.best_iteration + 1]
+
+    def score(f):  # scored exactly as services/inference does
+        return booster.predict(xgb.DMatrix(X(f).to_numpy(np.float32), feature_names=FEATURE_NAMES))
+
+    s_val = score(va)
     thr = pick_threshold(va.is_fraud.to_numpy(), s_val)
-    s_te = model.predict_proba(X(te))[:, 1]
+    s_te = score(te)
     y_te = te.is_fraud.to_numpy()
 
     model_m = {"pr_auc": float(average_precision_score(y_te, s_te)),
@@ -143,7 +150,7 @@ def main():
     print("top features:", ", ".join(f"{n}={v:.3f}" for n, v in importance[:6]))
 
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    model.get_booster().save_model(str(ARTIFACTS / "model.json"))
+    booster.save_model(str(ARTIFACTS / "model.json"))
     meta = {"feature_names": FEATURE_NAMES, "threshold": thr, "target_precision": TARGET_PRECISION,
             "data": "IEEE-CIS (Vesta) real e-commerce payments; card_id is estimated",
             "split_days": {"train": f"0-{TRAIN_DAYS - 1}", "val": f"{TRAIN_DAYS}-{TRAIN_DAYS + VAL_DAYS - 1}",
