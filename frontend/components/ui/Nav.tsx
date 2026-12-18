@@ -1,35 +1,32 @@
-"use client";
-
-import { motion } from "motion/react";
+import { REPO_URL } from "@/lib/site";
 
 const links = [
-  ["Problem", "#problem"],
-  ["How it works", "#how"],
-  ["Live", "#live"],
-  ["Autoscaling", "#scale"],
-  ["Results", "#results"],
+  ["Architecture", "#architecture"],
+  ["Transactions", "#transactions"],
+  ["Autoscaling", "#autoscaling"],
+  ["Model", "#model"],
   ["Drift", "#drift"],
-  ["Stack", "#stack"],
+  ["Technology", "#technology"],
 ] as const;
 
 export default function Nav() {
   return (
-    <motion.header
-      initial={{ y: -40, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.7, delay: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
-      className="fixed inset-x-0 top-3 z-40 flex justify-center px-3"
-    >
-      <nav className="glass flex max-w-full items-center gap-1 overflow-x-auto rounded-full px-2 py-1.5 text-sm">
-        <a href="#top" data-cursor="Top" className="px-3 py-1.5 font-mono text-xs text-accent">
-          fraud/inference
+    <header className="sticky top-0 z-40 border-b border-line bg-page">
+      <nav aria-label="Main" className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5 text-sm sm:px-8">
+        <a href="#overview" className="font-semibold">
+          Fraud Inference
         </a>
-        {links.map(([name, href]) => (
-          <a key={href} href={href} className="hidden rounded-full px-3 py-1.5 text-muted transition-colors hover:bg-white/5 hover:text-text md:block">
-            {name}
-          </a>
-        ))}
+        <div className="hidden gap-5 md:flex">
+          {links.map(([name, href]) => (
+            <a key={href} href={href} className="text-muted hover:text-text">
+              {name}
+            </a>
+          ))}
+        </div>
+        <a href={REPO_URL} className="ml-auto font-medium text-accent hover:underline">
+          Source code
+        </a>
       </nav>
-    </motion.header>
+    </header>
   );
 }
