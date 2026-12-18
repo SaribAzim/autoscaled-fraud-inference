@@ -176,7 +176,7 @@ npm run dev -- -p 3001   # development server with live reload, http://localhost
 npm run build            # static site in out/
 npm run lint
 ```
-Deployment: `.github/workflows/deploy-frontend.yml` publishes to GitHub Pages (needs a public repo and Settings → Pages → Source "GitHub Actions"). A private repo can use Vercel, Netlify or Cloudflare Pages instead (root `frontend`, output `out`).
+Deployment: the site is hosted on Vercel. From `frontend/`, run `vercel login` once, then `vercel deploy --prod`. Vercel builds the site and publishes the static files.
 
 ---
 
@@ -232,6 +232,6 @@ data/            raw/ (dataset, git-ignored), runs/ (recordings, committed)
 frontend/        Next.js site; public/replay/ holds the recorded data it presents
 documents/       this file, PROJECT_DOCUMENT.md, Project-Guide.pdf
 docs/            original plan notes and the flow diagram (project-flow.pdf)
-.github/         CI and Pages deployment workflows
+.github/         CI workflow
 Makefile         every command above
 ```

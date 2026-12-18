@@ -1,10 +1,10 @@
 import type { NextConfig } from "next";
 
-// Static export: the site is plain HTML/JS/CSS, so it can be hosted free on Vercel,
-// Netlify or Cloudflare Pages. It replays recorded runs, so it never needs a backend.
+// Static export: the site is plain HTML/JS/CSS, so any static host can serve it
+// (deployed on Vercel). It shows recorded runs, so it never needs a backend.
 const nextConfig: NextConfig = {
   output: "export",
-  // Set NEXT_PUBLIC_BASE_PATH=/repo-name when serving from a sub-path (GitHub Pages project sites).
+  // Set NEXT_PUBLIC_BASE_PATH=/repo-name when serving from a sub-path.
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || "",
   images: { unoptimized: true },
   trailingSlash: true,
