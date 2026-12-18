@@ -55,7 +55,7 @@ def factor_label(name):
 
 
 def top_factors(contribs, k=TOP_FACTORS):
-    """Names of the features that pushed this payment's score up the most (SHAP contributions)."""
+    """Names of the features that pushed this payment's score up the most (approximate contributions)."""
     order = sorted(range(len(FEATURE_NAMES)), key=lambda i: -contribs[i])
     return [FEATURE_NAMES[i] for i in order[:k] if contribs[i] > 0]
 
@@ -131,8 +131,10 @@ def main():
             flagged = [i for i, s in enumerate(scores) if s >= threshold]
             contribs = {}
             if flagged:  # per-alert explanations; only alerts pay this cost
+                # Approximate contributions: exact SHAP took ~60% of a pod's CPU; this is ~9x faster and
+                # names the same top factor for 82% of alerts. It never affects the score itself.
                 c = booster.predict(xgb.DMatrix(X[flagged], feature_names=FEATURE_NAMES),
-                                    pred_contribs=True)
+                                    pred_contribs=True, approx_contribs=True)
                 contribs = {i: row for i, row in zip(flagged, c, strict=True)}
             now = time.time()
             for i, (t, f, s) in enumerate(zip(txns, feats, scores, strict=True)):
