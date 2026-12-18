@@ -1,172 +1,177 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import SectionHeading from "@/components/ui/SectionHeading";
-import ReplayBadge from "@/components/ui/ReplayBadge";
-import MagneticButton from "@/components/ui/MagneticButton";
-import { useReplayData } from "@/hooks/useReplay";
-import type { StreamData, StreamEvent } from "@/lib/replay";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Panel from "@/components/ui/Panel";
+import Section from "@/components/ui/Section";
+import { ALERT_ROWS, FEED_ROWS, useLiveAvailable, useLiveFeed, type Counts, type Payment } from "@/hooks/useLiveFeed";
+import type { StreamData } from "@/lib/replay";
+import streamJson from "@/public/replay/stream.json";
 
-const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { events, threshold } = streamJson as StreamData;
+const START = Math.max(0, events.findIndex((e) => e.alert) - 4);
+const money = (n: number) =>
+  `$${n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+const sentence = (reasons: string[]) => {
+  const text = reasons.join("; ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const at = (i: number): Payment => {
+  const e = events[i % events.length];
+  return { key: `replay-${i}`, card: e.card, amount: e.amount, score: e.score, alert: e.alert, fraud: e.fraud === 1, reasons: e.reasons };
+};
 
-function TxnRow({ e }: { e: StreamEvent }) {
-  return (
-    <motion.li
-      layout
-      initial={{ opacity: 0, x: -40, scale: 0.96 }}
-      animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={{ opacity: 0, x: 40 }}
-      transition={{ type: "spring", stiffness: 380, damping: 32 }}
-      className={`glass flex items-center gap-4 rounded-xl px-4 py-3 ${e.alert ? "border-danger/60 bg-danger/10" : ""}`}
-    >
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-mono text-xs text-muted">
-          {e.card} · {e.category.replace("_", " ")}
-        </p>
-        <p className="font-semibold tabular-nums">{money(e.amount)}</p>
-      </div>
-      <div className="w-24">
-        <div className="mb-1 flex justify-between font-mono text-[10px] text-muted">
-          <span>risk</span>
-          <span className={e.alert ? "text-danger" : ""}>{e.score.toFixed(2)}</span>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-          <motion.div
-            className={`h-full rounded-full ${e.alert ? "bg-danger" : "bg-accent"}`}
-            initial={{ width: 0 }}
-            animate={{ width: `${Math.max(e.score, 0.03) * 100}%` }}
-            transition={{ duration: 0.5 }}
-          />
-        </div>
-      </div>
-    </motion.li>
-  );
+// The replay is a function of how many payments have been shown, so it needs no other state.
+function replayState(n: number) {
+  const shown = Array.from({ length: n }, (_, i) => at(START + i)).reverse();
+  const alerts = shown.filter((p) => p.alert);
+  const counts: Counts = { scored: n, alerts: alerts.length, confirmed: alerts.filter((p) => p.fraud).length };
+  return { feed: shown.slice(0, FEED_ROWS), alerts: alerts.slice(0, ALERT_ROWS), counts };
 }
 
-function AlertCard({ e }: { e: StreamEvent }) {
-  const [flipped, setFlipped] = useState(false);
+function Button({ children, pressed, onClick }: { children: React.ReactNode; pressed?: boolean; onClick: () => void }) {
   return (
-    <motion.li layout initial={{ opacity: 0, y: -30, rotate: -2 }} animate={{ opacity: 1, y: 0, rotate: 0 }} exit={{ opacity: 0, scale: 0.9 }} transition={{ type: "spring", stiffness: 300, damping: 26 }}>
-      <button
-        type="button"
-        onClick={() => setFlipped((f) => !f)}
-        aria-pressed={flipped}
-        aria-label={`Alert on card ${e.card}, ${money(e.amount)}. Click to flip.`}
-        data-cursor="Flip"
-        className="flip-scene block h-28 w-full text-left"
-      >
-        <div className="flip-card relative h-full w-full" data-flipped={flipped}>
-          <div className="flip-face absolute inset-0 flex items-center justify-between rounded-xl border border-danger/50 bg-gradient-to-br from-danger/20 to-danger/5 p-4">
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-wider text-danger">Fraud alert</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">{money(e.amount)}</p>
-              <p className="font-mono text-xs text-muted">{e.card} · {e.category.replace("_", " ")}</p>
-            </div>
-            <div className="text-right">
-              <p className="font-mono text-[11px] text-muted">score</p>
-              <p className="text-3xl font-semibold tabular-nums text-danger">{e.score.toFixed(2)}</p>
-            </div>
-          </div>
-          <div className="flip-face flip-back absolute inset-0 overflow-hidden rounded-xl border border-line bg-[#0e1424] p-4">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-accent">Why it was flagged</p>
-            <ul className="mt-1.5 space-y-0.5 text-sm text-text/90">
-              {e.reasons.slice(0, 3).map((r) => (
-                <li key={r} className="truncate">• {r}</li>
-              ))}
-            </ul>
-            <p className={`mt-1.5 font-mono text-[11px] ${e.fraud ? "text-ok" : "text-muted"}`}>
-              ground truth: {e.fraud ? "real fraud ✓" : "false alarm"}
-            </p>
-          </div>
-        </div>
-      </button>
-    </motion.li>
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`rounded-md border px-3 py-1.5 text-sm font-medium ${pressed ? "border-accent bg-accent text-white" : "border-line bg-page hover:bg-subtle"}`}
+    >
+      {children}
+    </button>
   );
 }
 
 export default function LiveStream() {
-  const data = useReplayData<StreamData>("stream");
-  const [feed, setFeed] = useState<StreamEvent[]>([]);
-  const [alerts, setAlerts] = useState<StreamEvent[]>([]);
-  const [stats, setStats] = useState({ scored: 0, alerts: 0, hits: 0 });
+  const [wantLive, setWantLive] = useState(false);
+  const [dropped, setDropped] = useState(false);
   const [playing, setPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1);
-  const idx = useRef(0);
-  const section = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
+  const [n, setN] = useState(FEED_ROWS);
+  const box = useRef<HTMLDivElement>(null);
+  const available = useLiveAvailable();
+
+  const onDrop = useCallback(() => {
+    setWantLive(false);
+    setDropped(true);
+  }, []);
+  const live = useLiveFeed(wantLive, onDrop);
 
   useEffect(() => {
-    const el = section.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([en]) => setVisible(en.isIntersecting), { threshold: 0.15 });
-    io.observe(el);
+    if (!box.current) return;
+    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting));
+    io.observe(box.current);
     return () => io.disconnect();
   }, []);
-
   useEffect(() => {
-    if (!data) return;
-    const first = data.events.findIndex((e) => e.alert);
-    idx.current = Math.max(0, first - 4); // start just before the first alert so the demo is lively
-  }, [data]);
-
-  useEffect(() => {
-    if (!data || !playing || !visible) return;
-    const timer = setInterval(() => {
-      const e = data.events[idx.current % data.events.length];
-      idx.current += 1;
-      setFeed((f) => [e, ...f].slice(0, 6));
-      setStats((s) => ({ scored: s.scored + 1, alerts: s.alerts + (e.alert ? 1 : 0), hits: s.hits + (e.alert && e.fraud ? 1 : 0) }));
-      if (e.alert) setAlerts((a) => [e, ...a].slice(0, 4));
-    }, 520 / speed);
+    if (wantLive || !playing || !visible) return;
+    const timer = setInterval(() => setN((v) => (v >= events.length ? FEED_ROWS : v + 1)), 900);
     return () => clearInterval(timer);
-  }, [data, playing, visible, speed]);
+  }, [wantLive, playing, visible]);
 
-  const precision = stats.alerts ? Math.round((stats.hits / stats.alerts) * 100) : null;
+  const { feed, alerts, counts } = wantLive ? live : replayState(n);
 
   return (
-    <section id="live" ref={section} className="relative px-6 py-28">
-      <div className="mx-auto max-w-6xl">
-        <SectionHeading eyebrow="Live stream" title={<>Every payment gets a <span className="gradient-text">risk score</span>.</>}>
-          Real scores from the trained model, replayed from the held-out test period. Suspicious payments jump to the
-          right and flip over to show why.
-        </SectionHeading>
-        <div className="mb-6 flex flex-wrap items-center gap-3">
-          <ReplayBadge />
-          <MagneticButton variant="ghost" onClick={() => setPlaying((p) => !p)} cursor={playing ? "Pause" : "Play"} className="!px-4 !py-2">
-            {playing ? "Pause" : "Play"}
-          </MagneticButton>
-          {[1, 2, 4].map((s) => (
-            <button
-              key={s}
-              onClick={() => setSpeed(s)}
-              className={`rounded-full border px-3 py-1.5 font-mono text-xs transition-colors ${speed === s ? "border-accent text-accent" : "border-line text-muted hover:text-text"}`}
-            >
-              {s}×
-            </button>
-          ))}
-          <div className="ml-auto flex gap-6 font-mono text-xs text-muted">
-            <span>scored <b className="text-text tabular-nums">{stats.scored}</b></span>
-            <span>alerts <b className="text-danger tabular-nums">{stats.alerts}</b></span>
-            <span>precision <b className="text-ok tabular-nums">{precision === null ? "–" : `${precision}%`}</b></span>
+    <Section
+      id="transactions"
+      title="Scored transactions"
+      intro={
+        <>
+          Each payment receives a risk score between 0 and 1. Scores of {threshold.toFixed(2)} or higher raise an alert
+          with the reasons behind it.
+        </>
+      }
+    >
+      <div ref={box}>
+        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex gap-2">
+            {(available || wantLive) && (
+              <>
+                <Button pressed={!wantLive} onClick={() => setWantLive(false)}>Recorded</Button>
+                <Button
+                  pressed={wantLive}
+                  onClick={() => {
+                    setDropped(false);
+                    setWantLive(true);
+                  }}
+                >
+                  Live
+                </Button>
+              </>
+            )}
+            {!wantLive && <Button onClick={() => setPlaying((p) => !p)}>{playing ? "Pause" : "Resume"}</Button>}
           </div>
+          <p className="text-sm text-muted" role="status">
+            {wantLive
+              ? "Connected to the local cluster. The table shows a sample; every alert is counted."
+              : dropped
+                ? "The live connection was lost, so the recording is shown instead."
+                : "Recorded scores from the test period. Amounts are rounded and card names replaced."}
+          </p>
+          <dl className="flex gap-6 text-sm tabular-nums lg:ml-auto">
+            {[
+              ["Scored", counts?.scored],
+              ["Alerts", counts?.alerts],
+              ["Confirmed fraud", counts?.confirmed],
+            ].map(([k, v]) => (
+              <div key={k} className="flex gap-2">
+                <dt className="text-muted">{k}</dt>
+                <dd className="font-semibold">{v === undefined ? "–" : v.toLocaleString("en-US")}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
-          <div>
-            <h3 className="mb-3 font-mono text-xs uppercase tracking-wider text-muted">Incoming transactions</h3>
-            <ul className="space-y-2.5">
-              <AnimatePresence initial={false}>{feed.map((e) => <TxnRow key={e.id} e={e} />)}</AnimatePresence>
+        <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr]">
+          <Panel className="min-h-[27.5rem] overflow-x-auto">
+            <table className="text-sm tabular-nums">
+              <thead className="text-left text-muted">
+                <tr>
+                  <th scope="col" className="px-3 py-2.5 font-medium sm:px-4">Card</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium sm:px-4">Amount</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium sm:px-4">Risk score</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium sm:px-4">Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                {feed.map((p) => (
+                  <tr key={p.key} className={`h-10 border-t border-line ${p.alert ? "bg-danger-bg" : ""}`}>
+                    <td className="whitespace-nowrap px-3 font-mono text-[13px] sm:px-4">{p.card}</td>
+                    <td className="px-3 text-right sm:px-4">{money(p.amount)}</td>
+                    <td className="px-3 sm:px-4">
+                      <span className="flex items-center gap-3">
+                        <span className="w-9">{p.score.toFixed(2)}</span>
+                        <span aria-hidden className="hidden h-1.5 w-24 rounded-sm bg-line sm:block">
+                          <span className={`block h-full rounded-sm ${p.alert ? "bg-danger" : "bg-accent"}`} style={{ width: `${p.score * 100}%` }} />
+                        </span>
+                      </span>
+                    </td>
+                    <td className={`px-3 font-medium sm:px-4 ${p.alert ? "text-danger" : "text-muted"}`}>{p.alert ? "Alert" : "Pass"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {feed.length === 0 && <p className="border-t border-line p-4 text-sm text-muted">Connected. Start a replay with “make burst” to see payments here.</p>}
+          </Panel>
+          <Panel className="lg:min-h-[27.5rem]">
+            <h3 className="px-4 py-2.5 text-sm font-medium text-muted">Latest alerts</h3>
+            <ul>
+              {alerts.map((p) => (
+                <li key={p.key} className="border-t border-line px-4 py-3 text-sm">
+                  <div className="flex flex-wrap justify-between gap-x-4">
+                    <span className="font-medium tabular-nums">
+                      {money(p.amount)} <span className="font-mono text-[13px] font-normal text-muted">{p.card}</span>
+                    </span>
+                    <span className={p.fraud ? "text-ok" : "text-muted"}>
+                      {p.fraud === null ? "Outcome unknown" : p.fraud ? "Confirmed fraud" : "False alarm"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-muted">{sentence(p.reasons)}</p>
+                </li>
+              ))}
             </ul>
-          </div>
-          <div>
-            <h3 className="mb-3 font-mono text-xs uppercase tracking-wider text-danger">Alerts · click a card to flip it</h3>
-            <ul className="space-y-3">
-              <AnimatePresence initial={false}>{alerts.map((e) => <AlertCard key={e.id} e={e} />)}</AnimatePresence>
-            </ul>
-            {alerts.length === 0 && <p className="text-sm text-muted">Waiting for the first suspicious payment…</p>}
-          </div>
+            {alerts.length === 0 && <p className="border-t border-line p-4 text-sm text-muted">No alerts yet.</p>}
+          </Panel>
         </div>
       </div>
-    </section>
+    </Section>
   );
 }
