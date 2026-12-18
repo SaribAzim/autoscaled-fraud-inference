@@ -3,18 +3,23 @@
 Two Kafka consumers run in background threads:
   - `fraud-alerts` -> Postgres (deduplicated by txn_id, so redeliveries are harmless)
   - `scores`       -> in-memory counters for the live statistics endpoint
-Endpoints: /healthz, /alerts, /stats, /stream (server-sent events), / (tiny status page).
+Endpoints: /healthz, /alerts, /stats, /stream (alerts as server-sent events),
+/stream/scores (a sample of all scored payments, for the frontend's live mode), / (status page).
+CORS allows only the local frontend dev server (FRONTEND_ORIGINS), for local use.
 """
 import asyncio
 import json
 import logging
 import os
+import random
 import threading
 import time
+from collections import deque
 
 import psycopg
 from confluent_kafka import Consumer
 from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s alerts-api %(message)s")
@@ -22,7 +27,15 @@ log = logging.getLogger()
 BOOT = os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")
 DSN = os.environ.get("DATABASE_URL", "postgresql://fraud:fraud@localhost:5432/fraud")
 
+ORIGINS = os.environ.get("FRONTEND_ORIGINS", "http://localhost:3001,http://127.0.0.1:3001").split(",")
+SAMPLE_PER_SEC = float(os.environ.get("SAMPLE_PER_SEC", "5"))
+
 app = FastAPI(title="Fraud alerts API")
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"], allow_headers=[])
+# Recent scored payments for /stream/scores: (sequence number, event). At 20,000 events/s only a
+# small random sample is kept, enough for a readable feed.
+recent_scores: deque = deque(maxlen=500)
+score_seq = [0]
 stats = {"scored": 0, "labeled_fraud": 0, "alerts": 0, "true_alerts": 0,
          "scored_per_sec": 0.0, "started_at": time.time()}
 stats_lock = threading.Lock()
@@ -83,12 +96,18 @@ def scores_worker():
     while not stop.is_set():
         batch = c.consume(num_messages=500, timeout=1.0)
         n = fraud = 0
+        keep = SAMPLE_PER_SEC / max(stats["scored_per_sec"], SAMPLE_PER_SEC)  # sampling probability
         for m in batch:
             if m.error():
                 continue
             n += 1
-            if json.loads(m.value()).get("label") == 1:
+            ev = json.loads(m.value())
+            if ev.get("label") == 1:
                 fraud += 1
+            if random.random() < keep:
+                score_seq[0] += 1
+                recent_scores.append((score_seq[0], {k: ev.get(k) for k in (
+                    "txn_id", "card_id", "ts", "amount", "category", "score", "alert", "label", "pod")}))
         window_n += n
         now = time.time()
         with stats_lock:
@@ -149,6 +168,20 @@ async def stream():
                 yield f"data: {json.dumps(row)}\n\n"
             yield ": keepalive\n\n"
             await asyncio.sleep(1)
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.get("/stream/scores")
+async def stream_scores():
+    async def gen():
+        last = score_seq[0]
+        while True:
+            for seq, ev in list(recent_scores):
+                if seq > last:
+                    last = seq
+                    yield f"data: {json.dumps(ev)}\n\n"
+            yield ": keepalive\n\n"
+            await asyncio.sleep(0.2)
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
