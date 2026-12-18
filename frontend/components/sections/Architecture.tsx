@@ -1,49 +1,50 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import SectionHeading from "@/components/ui/SectionHeading";
+import Panel from "@/components/ui/Panel";
+import Section from "@/components/ui/Section";
 
 type Kind = "service" | "topic" | "store" | "scale" | "obs";
 type Node = { id: string; label: string; sub: string; x: number; y: number; w: number; h: number; kind: Kind; desc: string };
 
 const nodes: Node[] = [
-  { id: "src", label: "Replayer", sub: "transaction source", x: 10, y: 220, w: 150, h: 64, kind: "service", desc: "Plays transactions into Kafka at any rate, from a trickle to 20,000 per second. Keyed by card, so each card's events stay in order." },
-  { id: "topic", label: "transactions", sub: "Kafka · 12 partitions", x: 220, y: 220, w: 160, h: 64, kind: "topic", desc: "The Kafka topic every payment goes through. 12 partitions means up to 12 pods can score in parallel." },
-  { id: "infer", label: "Inference pods", sub: "×1 … ×12", x: 450, y: 196, w: 170, h: 112, kind: "service", desc: "Each pod reads a batch, builds per-card features, scores it with XGBoost and publishes the result. Pods are stateless, so Kubernetes can add and remove them freely." },
-  { id: "keda", label: "KEDA", sub: "autoscaler", x: 450, y: 30, w: 170, h: 64, kind: "scale", desc: "Watches consumer lag and the incoming message rate, and tells Kubernetes how many inference pods to run." },
-  { id: "redis", label: "Redis", sub: "card history", x: 450, y: 400, w: 170, h: 64, kind: "store", desc: "Holds each card's recent behavior (velocity, average amount, last location). Keeping it here is what makes the pods stateless." },
-  { id: "scores", label: "scores", sub: "every result", x: 700, y: 110, w: 150, h: 60, kind: "topic", desc: "Every scored transaction, including the features used. The drift monitor reads this." },
-  { id: "alerts", label: "fraud-alerts", sub: "score ≥ threshold", x: 700, y: 222, w: 150, h: 60, kind: "topic", desc: "Only transactions above the decision threshold, with plain-language reasons such as impossible travel." },
-  { id: "dlq", label: "transactions.dlq", sub: "dead letters", x: 700, y: 334, w: 150, h: 60, kind: "topic", desc: "Malformed events land here with the error attached instead of crashing the pipeline." },
-  { id: "drift", label: "Drift monitor", sub: "PSI vs training", x: 930, y: 110, w: 160, h: 60, kind: "service", desc: "Compares live scores and features with the training baseline and flags when the data starts to look different." },
-  { id: "api", label: "Alerts API", sub: "FastAPI", x: 930, y: 222, w: 160, h: 60, kind: "service", desc: "Stores alerts and serves them to dashboards, deduplicated so Kafka's at-least-once delivery is harmless." },
-  { id: "pg", label: "Postgres", sub: "alert history", x: 930, y: 334, w: 160, h: 60, kind: "store", desc: "Durable storage for every alert that was raised." },
-  { id: "prom", label: "Prometheus + Grafana", sub: "metrics", x: 700, y: 430, w: 230, h: 60, kind: "obs", desc: "Scrapes lag, throughput, latency and drift from every service and draws the dashboards." },
+  { id: "src", label: "Replayer", sub: "transaction source", x: 10, y: 220, w: 150, h: 64, kind: "service", desc: "Sends recorded payments into Kafka at a chosen rate, from a trickle to 20,000 per second. It stands in for a payment gateway." },
+  { id: "topic", label: "transactions", sub: "Kafka · 12 partitions", x: 220, y: 220, w: 160, h: 64, kind: "topic", desc: "Every payment enters here. Payments are partitioned by card, so each card stays in order. The 12 partitions allow up to 12 pods to score in parallel." },
+  { id: "infer", label: "Scoring pods", sub: "1 to 12", x: 450, y: 196, w: 170, h: 112, kind: "service", desc: "Each pod reads a batch, builds features, scores it with XGBoost and publishes the results. Pods hold no state of their own, so they can be added or removed at any time." },
+  { id: "keda", label: "KEDA", sub: "autoscaler", x: 450, y: 30, w: 170, h: 64, kind: "scale", desc: "Watches the backlog and the incoming message rate, and tells Kubernetes how many scoring pods to run." },
+  { id: "redis", label: "Redis", sub: "card history", x: 450, y: 400, w: 170, h: 64, kind: "store", desc: "Holds each card's recent activity: payment counts, totals and typical amount. Keeping it outside the pods is what lets them scale freely." },
+  { id: "scores", label: "scores", sub: "every result", x: 700, y: 110, w: 150, h: 60, kind: "topic", desc: "Every scored payment, with the inputs the drift monitor needs." },
+  { id: "alerts", label: "fraud-alerts", sub: "score ≥ threshold", x: 700, y: 222, w: 150, h: 60, kind: "topic", desc: "Payments at or above the alert threshold, each with its reasons and the factors that raised the score most." },
+  { id: "dlq", label: "transactions.dlq", sub: "dead letters", x: 700, y: 334, w: 150, h: 60, kind: "topic", desc: "Malformed payments are set aside here with the error attached, so they never stop the pipeline." },
+  { id: "drift", label: "Drift monitor", sub: "live vs reference data", x: 930, y: 110, w: 160, h: 60, kind: "service", desc: "Compares live scores and inputs with the reference data and reports when they diverge." },
+  { id: "api", label: "Alerts API", sub: "FastAPI", x: 930, y: 222, w: 160, h: 60, kind: "service", desc: "Stores alerts and serves them to other systems. Duplicates are removed by transaction ID." },
+  { id: "pg", label: "Postgres", sub: "alert history", x: 930, y: 334, w: 160, h: 60, kind: "store", desc: "Permanent record of every alert." },
+  { id: "prom", label: "Prometheus + Grafana", sub: "metrics", x: 700, y: 430, w: 230, h: 60, kind: "obs", desc: "Collects backlog, throughput, delay and drift from every service and charts them." },
 ];
 
-type Edge = { from: string; to: string; dashed?: boolean; label?: string };
+// `path` and `at` (label position) are set where a routed line reads better than a direct one.
+type Edge = { from: string; to: string; dashed?: boolean; label?: string; path?: string; at?: [number, number] };
 const edges: Edge[] = [
   { from: "src", to: "topic" },
   { from: "topic", to: "infer" },
   { from: "infer", to: "redis" },
-  { from: "infer", to: "scores" },
+  { from: "infer", to: "scores", path: "M620 225C660 225 660 140 700 140" },
   { from: "infer", to: "alerts" },
-  { from: "infer", to: "dlq" },
+  { from: "infer", to: "dlq", path: "M620 279C660 279 660 364 700 364" },
   { from: "scores", to: "drift" },
   { from: "alerts", to: "api" },
   { from: "api", to: "pg" },
-  { from: "topic", to: "keda", dashed: true, label: "lag" },
-  { from: "keda", to: "infer", dashed: true, label: "scales" },
-  { from: "infer", to: "prom", dashed: true, label: "metrics" },
+  { from: "topic", to: "keda", dashed: true, label: "backlog and rate", path: "M300 220V62H450", at: [310, 140] },
+  { from: "keda", to: "infer", dashed: true, label: "scales", at: [545, 148] },
+  { from: "infer", to: "prom", dashed: true, label: "metrics", path: "M600 308V354H640V460H700", at: [648, 422] },
 ];
 
-const palette: Record<Kind, { fill: string; stroke: string }> = {
-  service: { fill: "rgba(96,165,250,0.12)", stroke: "#60a5fa" },
-  topic: { fill: "rgba(251,146,60,0.12)", stroke: "#fb923c" },
-  store: { fill: "rgba(134,239,172,0.12)", stroke: "#86efac" },
-  scale: { fill: "rgba(167,139,250,0.16)", stroke: "#a78bfa" },
-  obs: { fill: "rgba(148,163,184,0.12)", stroke: "#94a3b8" },
+const kindName: Record<Kind, string> = {
+  service: "Service",
+  topic: "Kafka topic",
+  store: "Data store",
+  scale: "Autoscaler",
+  obs: "Monitoring",
 };
 
 const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
@@ -63,92 +64,73 @@ function pathFor(e: Edge) {
   const horizontal = Math.abs(q.x - p.x) > Math.abs(q.y - p.y);
   const c1 = horizontal ? { x: mx, y: p.y } : { x: p.x, y: my };
   const c2 = horizontal ? { x: mx, y: q.y } : { x: q.x, y: my };
-  return { d: `M ${p.x} ${p.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${q.x} ${q.y}`, mid: { x: mx, y: my } };
+  return `M ${p.x} ${p.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${q.x} ${q.y}`;
 }
 
 export default function Architecture() {
   const [active, setActive] = useState<string>("infer");
-  const reduce = useReducedMotion();
   const sel = byId[active];
-  const linked = new Set(edges.filter((e) => e.from === active || e.to === active).flatMap((e) => [e.from, e.to]));
 
   return (
-    <section id="how" className="relative px-6 py-28">
-      <div className="mx-auto max-w-6xl">
-        <SectionHeading eyebrow="How it works" title={<>One event, followed from <span className="gradient-text">arrival to alert</span>.</>}>
-          Hover or tap any box. Dots show data moving; dashed lines are control and metrics.
-        </SectionHeading>
-        <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
-          <div className="glass overflow-x-auto rounded-3xl p-3">
-            <svg viewBox="0 0 1110 510" className="min-w-[720px] w-full" role="img" aria-label="Architecture diagram of the fraud inference pipeline">
-              <defs>
-                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M0 0L10 5L0 10z" fill="#8a94ad" />
+    <Section
+      id="architecture"
+      shaded
+      title="Architecture"
+      intro="The path of a payment from arrival to alert. Select a component to see what it does. Solid lines carry payments and results; dashed lines carry scaling signals and metrics."
+    >
+      <Panel>
+        <div className="overflow-x-auto p-4">
+          <svg viewBox="0 0 1110 510" className="w-full min-w-[760px]" role="group" aria-label="Architecture diagram">
+            <defs>
+              {["idle", "on"].map((id) => (
+                <marker key={id} id={`arrow-${id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0 0L10 5L0 10z" fill={id === "on" ? "var(--accent)" : "#8792a1"} />
                 </marker>
-              </defs>
-              {edges.map((e, i) => {
-                const { d, mid } = pathFor(e);
-                const hot = e.from === active || e.to === active;
-                return (
-                  <g key={i} opacity={hot ? 1 : 0.35} style={{ transition: "opacity .25s" }}>
-                    <path id={`e${i}`} d={d} fill="none" stroke={hot ? "#5eead4" : "#8a94ad"} strokeWidth={hot ? 2 : 1.3} strokeDasharray={e.dashed ? "5 5" : undefined} markerEnd="url(#arrow)" />
-                    {e.label && (
-                      <text x={mid.x} y={mid.y - 7} textAnchor="middle" fontSize="13" fill="#8a94ad" fontStyle="italic">
-                        {e.label}
-                      </text>
-                    )}
-                    {!e.dashed && !reduce && (
-                      <circle r="3.5" fill="#5eead4">
-                        <animateMotion dur={`${2.4 + (i % 4) * 0.4}s`} repeatCount="indefinite" begin={`${(i % 5) * 0.35}s`}>
-                          <mpath href={`#e${i}`} />
-                        </animateMotion>
-                      </circle>
-                    )}
-                  </g>
-                );
-              })}
-              {nodes.map((n) => {
-                const c = palette[n.kind];
-                const on = n.id === active;
-                const dim = !on && !linked.has(n.id);
-                return (
-                  <g
-                    key={n.id}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${n.label}: ${n.sub}`}
-                    data-cursor="Explore"
-                    onPointerEnter={() => setActive(n.id)}
-                    onFocus={() => setActive(n.id)}
-                    onClick={() => setActive(n.id)}
-                    style={{ cursor: "pointer", opacity: dim ? 0.55 : 1, transition: "opacity .25s", outline: "none" }}
-                  >
-                    <rect x={n.x} y={n.y} width={n.w} height={n.h} rx="14" fill={c.fill} stroke={on ? "#5eead4" : c.stroke} strokeWidth={on ? 2.5 : 1.4} />
-                    <text x={n.x + n.w / 2} y={n.y + n.h / 2 - 3} textAnchor="middle" fontSize="18" fontWeight="600" fill="#e8ecf6">
-                      {n.label}
+              ))}
+            </defs>
+            {edges.map((e) => {
+              const d = e.path ?? pathFor(e);
+              const on = e.from === active || e.to === active;
+              return (
+                <g key={`${e.from}-${e.to}`}>
+                  <path d={d} fill="none" stroke={on ? "var(--accent)" : "#8792a1"} strokeWidth={on ? 2 : 1.3} strokeDasharray={e.dashed ? "5 5" : undefined} markerEnd={`url(#arrow-${on ? "on" : "idle"})`} />
+                  {e.label && e.at && (
+                    <text x={e.at[0]} y={e.at[1]} fontSize="14" fill="var(--muted)">
+                      {e.label}
                     </text>
-                    <text x={n.x + n.w / 2} y={n.y + n.h / 2 + 15} textAnchor="middle" fontSize="13.5" fill="#8a94ad">
-                      {n.sub}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-          <div className="glass relative min-h-[14rem] rounded-3xl p-6 lg:sticky lg:top-24 lg:self-start">
-            <AnimatePresence mode="wait">
-              <motion.div key={sel.id} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.25 }}>
-                <span className="inline-block rounded-full px-2.5 py-1 font-mono text-[11px]" style={{ background: palette[sel.kind].fill, color: palette[sel.kind].stroke }}>
-                  {sel.kind}
-                </span>
-                <h3 className="mt-3 text-xl font-semibold">{sel.label}</h3>
-                <p className="mt-1 text-sm text-muted">{sel.sub}</p>
-                <p className="mt-4 leading-relaxed text-text/90">{sel.desc}</p>
-              </motion.div>
-            </AnimatePresence>
-          </div>
+                  )}
+                </g>
+              );
+            })}
+            {nodes.map((n) => {
+              const on = n.id === active;
+              return (
+                <g
+                  key={n.id}
+                  tabIndex={0}
+                  role="button"
+                  aria-pressed={on}
+                  aria-label={`${n.label}, ${n.sub}`}
+                  className="cursor-pointer"
+                  onClick={() => setActive(n.id)}
+                  onFocus={() => setActive(n.id)}
+                >
+                  <rect x={n.x} y={n.y} width={n.w} height={n.h} rx="6" fill={on ? "#eaf1fc" : n.kind === "topic" ? "var(--subtle)" : "#fff"} stroke={on ? "var(--accent)" : "#aab4c0"} strokeWidth={on ? 2 : 1.3} />
+                  <text x={n.x + n.w / 2} y={n.y + n.h / 2 - 3} textAnchor="middle" fontSize="17" fontWeight="600" fill="var(--text)">{n.label}</text>
+                  <text x={n.x + n.w / 2} y={n.y + n.h / 2 + 16} textAnchor="middle" fontSize="14" fill="var(--muted)">{n.sub}</text>
+                </g>
+              );
+            })}
+          </svg>
         </div>
-      </div>
-    </section>
+        <div aria-live="polite" className="grid gap-x-8 gap-y-1 border-t border-line p-5 sm:min-h-[6.5rem] sm:grid-cols-[13rem_1fr]">
+          <div>
+            <h3 className="font-semibold">{sel.label}</h3>
+            <p className="text-sm text-muted">{kindName[sel.kind]}</p>
+          </div>
+          <p className="max-w-[70ch]">{sel.desc}</p>
+        </div>
+      </Panel>
+    </Section>
   );
 }
