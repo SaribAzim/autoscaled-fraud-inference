@@ -19,8 +19,7 @@ WHAT IS BEING SOLVED
    machine learning model (XGBoost) as soon as it arrives.
 2. Behavioral context. The model looks at each card's recent history, not
    just the single transaction: how many transactions in the last hour, how
-   unusual the amount is for this card, and whether the card has "travelled"
-   impossibly fast between locations.
+   unusual the amount is for this card, and how long since its last payment.
 3. Elastic capacity. The system automatically adds scoring workers when
    traffic spikes and removes them when it calms down, so it keeps up
    without wasting resources.

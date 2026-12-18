@@ -22,12 +22,12 @@ How the project goes from raw data to a running, self-scaling fraud scorer, and 
 |---|---|---|
 | **Build** (offline) | Once, or whenever the model changes | A trained model and baseline files in `ml/artifacts/` |
 | **Run** (online) | Continuously while the cluster is up | Payments are scored, alerts raised, pods scaled, metrics drawn |
-| **Show** (replay) | After a recorded run | A static website that replays the real run, hosted anywhere |
+| **Show** (website) | After a recorded run | A static website presenting the recorded runs, hosted anywhere |
 
 ```
  BUILD (offline)                 RUN (online, on Kubernetes)                     SHOW
  ───────────────                 ───────────────────────────                     ────
- generate data                   replayer ─► Kafka ─► inference pods ─► alerts   record run
+ prepare data                    replayer ─► Kafka ─► inference pods ─► alerts   record run
       │                                         ▲            │                       │
  features + train                         KEDA scales        ├─► drift monitor   build replay data
       │                                   the pods           └─► metrics              │
@@ -38,34 +38,36 @@ How the project goes from raw data to a running, self-scaling fraud scorer, and 
 
 ## 2. Build workflow: data to model
 
-Everything here runs on your machine with the project's Python (`uv`, Python 3.12). Command: `make data` (generates and trains only if the files are missing) or `make train`.
+Everything here runs on your machine with the project's Python (`uv`, Python 3.12). Download `train_transaction.csv` from the [IEEE-CIS competition](https://www.kaggle.com/competitions/ieee-fraud-detection) into `data/raw/ieee/` first. Then run `make data` (prepares and trains only if files are missing) or `make train`.
 
-| Step | Code | Input | Output |
-|---|---|---|---|
-| 1. Generate data | `ml/generate_data.py` | seed 42 | `data/raw/transactions.csv` (494,113 payments, 3,000 cards, 60 days, 0.7% fraud) |
-| 2. Build features | `ml/features.py` | each payment plus its card's history | 18 numbers per payment |
-| 3. Split by time | `ml/train.py` | the 60 days | train = days 0–39, validation = 40–49, test = 50–59 |
-| 4. Train | `ml/train.py` | training features | XGBoost model (early stopping on validation) |
-| 5. Pick the threshold | `ml/train.py` | validation scores | highest-recall cutoff with at least 80% precision (0.69) |
-| 6. Evaluate | `ml/train.py` | test period | metrics for the model and for a rules baseline |
-| 7. Save | `ml/train.py` | | `ml/artifacts/model.json`, `meta.json`, `baseline.json`, `data/raw/test_scored.csv`, `mlflow.db` |
+| Step | Code | Output |
+|---|---|---|
+| 1. Prepare | `ml/prepare_data.py` | `data/raw/transactions.csv`: 590,540 real payments, 222,452 estimated cards, 3.5% fraud |
+| 2. Build features | `ml/features.py` | 60 inputs per payment, using the card's earlier payments |
+| 3. Split by time | `ml/train.py` | days 0–121 train, 122–151 tune, 152–181 test |
+| 4. Train | `ml/train.py` | XGBoost model, stopped at its best round |
+| 5. Pick the threshold | `ml/train.py` | 0.385: the most fraud caught with at least 80% precision on the tuning period |
+| 6. Evaluate | `ml/train.py` | metrics for the model, the fixed rules, and cards absent from training |
+| 7. Save | `ml/train.py` | `ml/artifacts/` (model, metrics, drift reference), `data/raw/test_scored.csv`, `mlflow.db` |
 
 Key rules of this workflow:
-- **One feature function for training and serving** (`ml/features.py`), so the model sees the same numbers in production as in training.
-- **Never evaluate on the past of the training data.** The split is by time, not random.
-- **The drift baseline comes from the validation period**, not from training data, to avoid false drift alarms.
+- **One feature module for training and scoring**, so the model sees the same inputs in both.
+- **Split by time, never at random**, so the model is never tested on its own past.
+- **Make choices on the tuning period only.** The test period is for the final measurement.
+- **Evaluate the saved model**, so reported metrics describe what is deployed.
+- **Never commit the payments.** `data/raw/` is git-ignored because the dataset may not be redistributed.
 
-Results of the last run: PR-AUC 0.948, precision 0.82, recall 0.92 (rules: 0.34 and 0.55).
+Results: PR-AUC 0.525, precision 0.71, recall 0.39 (fixed rules: 0.05 and 0.09).
 
 ---
 
 ## 3. Deploy workflow: `make up`
 
-One command builds the whole system from nothing (about 8 minutes, verified from scratch).
+One command builds the whole system from nothing, in roughly ten minutes.
 
 ```
 make up
- ├─ data          generate data + train model if missing
+ ├─ data          prepare data + train model if missing
  ├─ cluster       kind create cluster (1 control-plane + 2 workers, each a Docker container)
  ├─ operators     install Strimzi 1.3.0 (runs Kafka) and KEDA 2.21.0 (autoscaler)
  ├─ images        docker build 4 images, then load them into the cluster nodes
@@ -101,9 +103,9 @@ replayer ─► [transactions] ─► inference pod ──► [scores] ───
 2. **Read.** An inference pod reads a batch of up to 200 messages.
 3. **Validate.** Missing or malformed fields go to `transactions.dlq` with the reason; the rest continue.
 4. **Recall.** The pod loads each card's history from Redis (one `MGET` for the whole batch).
-5. **Featurize.** `ml/features.py` computes the 18 features, then folds the payment into the card's history.
+5. **Featurize.** `ml/features.py` computes the 60 features, then folds the payment into the card's history.
 6. **Score.** One XGBoost call scores the whole batch.
-7. **Publish.** Every result goes to `scores`. Results at or above the threshold also go to `fraud-alerts`, with plain-language reasons (velocity, amount spike, impossible travel, night purchase, far from home).
+7. **Publish.** Every result goes to `scores`. Results at or above the threshold also go to `fraud-alerts`, with readable reasons (rapid repeat payments, product C, matching email domains) and the three model factors that raised the score most.
 8. **Save and commit.** Updated histories are written back to Redis, then the Kafka offsets are committed. Committing last gives **at-least-once** delivery: after a crash another pod redoes the batch.
 9. **React downstream.** The alerts API stores each alert in Postgres (deduplicated by transaction id). The drift monitor adds scores to its window. Prometheus scrapes everything.
 
@@ -132,7 +134,7 @@ Why this is safe to scale: pods keep no state (history is in Redis), so Kafka ca
 | Scale-in wait | 60 s | stops flapping after a brief lull |
 | Pod CPU limit | 500m | deliberate: a burst creates lag, so the autoscaler has work to do |
 
-Recorded result (20,000 events/s for 90 s): 1 → 10 pods, lag peaked at 230,179 and was back under 5,000 about 33 s after the load began, then about 20,000 events/s at p95 0.21 s, then back to 1 pod about 85 s after the burst.
+Recorded result (20,000 events/s for 90 s): 1 → 12 pods, lag peaked at 235,937 and was back under 5,000 one minute after the load began, then about 20,000 events/s at p95 0.23 s, then back to 1 pod about 87 s after the load ended.
 
 ---
 
@@ -140,7 +142,7 @@ Recorded result (20,000 events/s for 90 s): 1 → 10 pods, lag peaked at 230,179
 
 **Metrics.** Prometheus scrapes every 5 s: annotated pods (inference, drift monitor) and the Strimzi Kafka exporter. Grafana's "Autoscaled Fraud Inference" dashboard shows lag, pods, throughput, p50/p95 latency, alerts and dead letters per second, and drift.
 
-**Drift.** The drift monitor keeps the last 3,000 scores and four features (amount, one-hour count, distance from home, speed). Every 10 s it computes the **PSI** of each against `baseline.json`. Under 0.1 is stable, over 0.25 raises the `fraud_drift_alert` gauge.
+**Drift.** The drift monitor keeps the last 3,000 scores and four inputs (amount, one-hour count, one-day count, counter `C13`). Every 10 s it computes the **PSI** of each against `baseline.json`. Under 0.1 is stable, over 0.25 raises the `fraud_drift_alert` gauge.
 
 Access (after `make resume`):
 ```bash
@@ -165,8 +167,8 @@ make shift                          ├─► scripts/record_run.py ─► data/
 
 - `scripts/burst.sh` starts a replayer Job in the cluster. It flushes Redis first and gives each run a unique `RUN_ID`, so repeated replays do not pollute each other.
 - `scripts/record_run.py` samples Prometheus every 3 s while a run is happening.
-- `scripts/build_replay.py` turns the recordings and the test scores into the files the site plays back. **Nothing in them is invented.**
-- The site (Next.js static export) never calls the backend. It shows a "Replay of a recorded run" label, which is why it can be hosted for free.
+- `scripts/build_replay.py` turns the recordings and the test scores into the files the site presents. Scores and measurements are real; amounts are rounded and card names, ids and times replaced, because the original rows may not be republished.
+- The public site (Next.js static export) never calls the backend, so any static host can serve it. Started locally with `NEXT_PUBLIC_LIVE_API=http://localhost:8080`, it also offers a live view of the cluster.
 
 Frontend commands (in `frontend/`):
 ```bash
@@ -192,8 +194,7 @@ edit code ─► make lint ─► make test ─► (rebuild image + redeploy if 
   kubectl -n fraud rollout restart deploy/inference
   ```
 - **Changing the model:** `make train`, then rebuild the `inference` and `drift-monitor` images (they bake in `ml/artifacts/`), then rebuild the replay data with `python scripts/build_replay.py`.
-- **Git:** commits are authored only by `SaribAzim <saribazim6@gmail.com>`, with no co-author lines. Push from your own terminal.
-- **CI** (`.github/workflows/ci.yml`): ruff and pytest for Python; lint and build for the frontend. It has not run on GitHub yet, so check the Actions tab after a push.
+- **CI** (`.github/workflows/ci.yml`): ruff and pytest for Python; lint and build for the website. Runs on every push.
 - **Daily routine:** `make resume` to start the cluster, `make pause` to stop it. The nodes are set not to auto-start at boot; recreating the cluster resets that, so re-run `docker update --restart=no fraud-control-plane fraud-worker fraud-worker2`.
 
 ---
@@ -214,6 +215,7 @@ edit code ─► make lint ─► make test ─► (rebuild image + redeploy if 
 | Record a run | `.venv/bin/python scripts/record_run.py --duration 300 --out data/runs/x.json` |
 | Rebuild frontend replay data | `.venv/bin/python scripts/build_replay.py` |
 | Frontend dev server | `cd frontend && npm run dev -- -p 3001` |
+| Rebuild the PDFs | `.venv/bin/python scripts/build_guide.py` |
 
 Environment note: `. ~/Dependencies/env.sh` puts `uv`, Python 3.12 and Node on your PATH. The Makefile adds `tools/bin` (kubectl, kind) itself. Quote paths: the parent folder is `Kafka Kubernetes`.
 
@@ -222,12 +224,12 @@ Environment note: `. ~/Dependencies/env.sh` puts `uv`, Python 3.12 and Node on y
 ## 10. Where things live
 
 ```
-ml/              generate_data.py, features.py, train.py, tests, artifacts/ (model, meta, baseline)
+ml/              prepare_data.py, features.py, train.py, tests, artifacts/ (model, meta, baseline)
 services/        replayer/  inference/  alerts-api/  drift-monitor/   (app code + Dockerfile each)
 k8s/             kind-config.yaml, base/ (Kafka, topics, Redis, Postgres, services, KEDA), monitoring/
-scripts/         burst.sh, record_run.py, build_replay.py
-data/            raw/ (generated, git-ignored), runs/ (recordings, committed)
-frontend/        Next.js site; public/replay/ holds the recorded data it plays back
+scripts/         burst.sh, record_run.py, build_replay.py, build_guide.py
+data/            raw/ (dataset, git-ignored), runs/ (recordings, committed)
+frontend/        Next.js site; public/replay/ holds the recorded data it presents
 documents/       this file, PROJECT_DOCUMENT.md, Project-Guide.pdf
 docs/            original plan notes and the flow diagram (project-flow.pdf)
 .github/         CI and Pages deployment workflows
