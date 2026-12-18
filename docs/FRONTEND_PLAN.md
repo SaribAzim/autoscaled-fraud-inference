@@ -1,5 +1,7 @@
 # Frontend Plan — Autoscaled Fraud Inference on Kafka and Kubernetes
 
+> **Superseded.** This was the plan for the first, animation-led version of the site. The current site uses a plain, data-first design; see [frontend/README.md](../frontend/README.md).
+
 > **One sentence:** A full stack AI engineer showcasing all his frontend skills in one project.
 
 This plan is for you to read and change. Items marked **[DECISION]** are my defaults, and each one is a place to ask for a different choice. The frontend is where visitors will spend most of their time, so it has to look as good as the backend works.
