@@ -35,7 +35,9 @@ ARTIFACTS = ROOT / "ml" / "artifacts"
 DATA = ROOT / "data" / "raw" / "transactions.csv"
 TARGET_PRECISION = 0.80
 DAY = 86400
-BASELINE_FEATURES = ["amount", "cnt_1h", "cnt_24h", "secs_since_last"]
+# No feature here may depend on long card history: a replay starts with an empty Redis, which
+# made secs_since_last report drift (PSI ~1) on normal data.
+BASELINE_FEATURES = ["amount", "cnt_1h", "cnt_24h", "C13"]
 # 182 days of data: about 4 months to train, 1 to tune, 1 to test.
 TRAIN_DAYS, VAL_DAYS = 122, 30
 SCORE_EDGES = [0.001, 0.01, 0.05, 0.2, 0.5, 0.9]

@@ -31,7 +31,9 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/app/artifacts")
 BATCH = int(os.environ.get("BATCH", "200"))
 POD = os.environ.get("HOSTNAME", socket.gethostname())
 STATE_TTL = 7 * 86400
-DRIFT_FEATURES = ["amount", "cnt_1h", "cnt_24h", "secs_since_last"]
+# No feature here may depend on long card history: a replay starts with an empty Redis, which
+# made secs_since_last report drift (PSI ~1) on normal data.
+DRIFT_FEATURES = ["amount", "cnt_1h", "cnt_24h", "C13"]
 TOP_FACTORS = 3
 
 PROCESSED = Counter("fraud_events_processed_total", "Transactions scored")
