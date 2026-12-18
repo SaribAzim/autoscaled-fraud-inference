@@ -4,7 +4,11 @@
   - autoscale.json  the recorded KEDA run         (data/runs/autoscale.json)
   - drift.json      the recorded drift run        (data/runs/drift.json)
   - model.json      training metrics and feature importance (ml/artifacts/meta.json)
-Nothing here is invented: the frontend only plays back what the system actually produced.
+The scores, alerts, reasons and measurements are what the system actually produced.
+
+The payments come from a Kaggle competition and must not be republished, so stream.json never
+holds a source row: amounts are rounded to whole dollars, cards are renamed card-001, card-002...,
+ids and times are replaced by a counter, and product, email, card and region fields are left out.
 Run from the repo root:  python scripts/build_replay.py
 """
 import csv
@@ -16,44 +20,64 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ml"))
-from features import CardState, process  # noqa: E402
+import numpy as np  # noqa: E402
+import xgboost as xgb  # noqa: E402
+from features import FEATURE_NAMES, CardState, event_from_row, process, to_vector  # noqa: E402
 
 OUT = ROOT / "frontend" / "public" / "replay"
 WINDOW = 360
 
 
-def load_explain():
+def load_inference():
     spec = importlib.util.spec_from_file_location("inference_app", ROOT / "services" / "inference" / "app.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.explain
+    return mod
 
 
-def build_stream(threshold, explain):
-    scored = {}
+def pick_window(rows, precision):
+    """The liveliest stretch whose alert precision is close to the model's real test precision,
+    so the counter on the site does not look better (or worse) than the model is."""
+    best, best_i = -1, None
+    for i in range(0, len(rows) - WINDOW, 20):
+        alerts = [x for x in rows[i:i + WINDOW] if x["alert"]]
+        if not alerts or abs(sum(x["fraud"] for x in alerts) / len(alerts) - precision) > 0.05:
+            continue
+        if len(alerts) > best:
+            best, best_i = len(alerts), i
+    if best_i is None:
+        raise SystemExit("no representative window found")
+    return rows[best_i:best_i + WINDOW]
+
+
+def build_stream(meta, app):
+    threshold = meta["threshold"]
     with open(ROOT / "data/raw/test_scored.csv", newline="") as fh:
-        for r in csv.DictReader(fh):
-            scored[int(r["txn_id"])] = float(r["score"])
+        scored = {int(r["txn_id"]): float(r["score"]) for r in csv.DictReader(fh)}
     states, rows = {}, []
     with open(ROOT / "data/raw/transactions.csv", newline="") as fh:   # full history, as in training
         for r in csv.DictReader(fh):
-            for k in ("amount", "lat", "lon", "home_lat", "home_lon"):
-                r[k] = float(r[k])
-            r["ts"], r["age"], r["txn_id"] = int(r["ts"]), int(r["age"]), int(r["txn_id"])
-            feats = process(r, states.setdefault(r["card_id"], CardState()))
-            if r["txn_id"] in scored:
-                score = scored[r["txn_id"]]
-                rows.append({"id": r["txn_id"], "ts": r["ts"], "card": r["card_id"], "amount": r["amount"],
-                             "category": r["category"], "score": round(score, 4), "alert": score >= threshold,
-                             "fraud": int(r["is_fraud"]), "reasons": explain(feats) if score >= threshold else []})
-    # choose the window with the most alerts (and a fair share of true fraud) so the demo is lively
-    best, best_i = -1, 0
-    for i in range(0, len(rows) - WINDOW, 20):
-        w = rows[i:i + WINDOW]
-        val = sum(1 for x in w if x["alert"]) + 2 * sum(1 for x in w if x["alert"] and x["fraud"])
-        if val > best:
-            best, best_i = val, i
-    return rows[best_i:best_i + WINDOW]
+            e = event_from_row(r)
+            feats = process(e, states.setdefault(e["card_id"], CardState()))
+            if e["txn_id"] in scored:
+                score = scored[e["txn_id"]]
+                rows.append({"card": e["card_id"], "amount": e["amount"], "score": score,
+                             "alert": score >= threshold, "fraud": e["is_fraud"], "feats": feats})
+    window = pick_window(rows, meta["test_metrics"]["xgboost"]["precision"])
+    booster = xgb.Booster()
+    booster.load_model(str(ROOT / "ml/artifacts/model.json"))
+    cards, out = {}, []
+    for i, x in enumerate(window):
+        reasons = []
+        if x["alert"]:
+            d = xgb.DMatrix(np.array([to_vector(x["feats"])], dtype=np.float32), feature_names=FEATURE_NAMES)
+            assert abs(float(booster.predict(d)[0]) - x["score"]) < 1e-4, "stored score does not match the model"
+            contribs = booster.predict(d, pred_contribs=True, approx_contribs=True)[0]
+            reasons = app.explain(x["feats"], app.top_factors(contribs))
+        out.append({"id": i, "ts": i, "card": cards.setdefault(x["card"], f"card-{len(cards) + 1:03d}"),
+                    "amount": round(x["amount"]), "category": "online payment", "score": round(x["score"], 2),
+                    "alert": x["alert"], "fraud": x["fraud"], "reasons": reasons})
+    return out
 
 
 def build_autoscale():
@@ -91,15 +115,15 @@ def build_drift():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     meta = json.loads((ROOT / "ml/artifacts/meta.json").read_text())
-    explain = load_explain()
-    stream = build_stream(meta["threshold"], explain)
+    stream = build_stream(meta, load_inference())
     (OUT / "stream.json").write_text(json.dumps({"threshold": meta["threshold"], "events": stream}))
     (OUT / "autoscale.json").write_text(json.dumps(build_autoscale()))
     (OUT / "drift.json").write_text(json.dumps(build_drift()))
     (OUT / "model.json").write_text(json.dumps({
         "threshold": meta["threshold"], "test_rows": meta["test_rows"], "test_fraud_rate": meta["test_fraud_rate"],
         "xgboost": meta["test_metrics"]["xgboost"], "rules": meta["test_metrics"]["rules"],
-        "importance": meta["feature_importance"][:8]}))
+        "unseen_cards": meta["test_metrics"]["xgboost_unseen_cards"],
+        "split_days": meta["split_days"], "importance": meta["feature_importance"][:8]}))
     a = json.loads((OUT / "autoscale.json").read_text())["summary"]
     print(f"stream: {len(stream)} events, {sum(e['alert'] for e in stream)} alerts, "
           f"{sum(e['alert'] and e['fraud'] for e in stream)} true")
