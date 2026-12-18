@@ -17,7 +17,7 @@ import numpy as np
 import redis
 import xgboost as xgb
 from confluent_kafka import Consumer, KafkaError, Producer
-from features import FEATURE_NAMES, CardState, process, to_vector, validate
+from features import CATEGORY_INDEX, FEATURE_NAMES, CardState, process, to_vector, validate
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s inference %(message)s")
@@ -31,7 +31,8 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/app/artifacts")
 BATCH = int(os.environ.get("BATCH", "200"))
 POD = os.environ.get("HOSTNAME", socket.gethostname())
 STATE_TTL = 7 * 86400
-DRIFT_FEATURES = ["amount", "cnt_1h", "dist_home_km", "speed_kmh"]
+DRIFT_FEATURES = ["amount", "cnt_1h", "cnt_24h", "secs_since_last"]
+TOP_FACTORS = 3
 
 PROCESSED = Counter("fraud_events_processed_total", "Transactions scored")
 ALERTS = Counter("fraud_alerts_total", "Transactions at or above the alert threshold")
@@ -47,18 +48,30 @@ signal.signal(signal.SIGTERM, lambda *_: globals().update(running=False))
 signal.signal(signal.SIGINT, lambda *_: globals().update(running=False))
 
 
-def explain(f):
+def factor_label(name):
+    if name[0] in "CD" and name[1:].isdigit():
+        return f"Vesta {'counter' if name[0] == 'C' else 'day gap'} {name}"
+    return name.replace("_", " ")
+
+
+def top_factors(contribs, k=TOP_FACTORS):
+    """Names of the features that pushed this payment's score up the most (SHAP contributions)."""
+    order = sorted(range(len(FEATURE_NAMES)), key=lambda i: -contribs[i])
+    return [FEATURE_NAMES[i] for i in order[:k] if contribs[i] > 0]
+
+
+def explain(f, factors=()):
+    """Plain-language reasons for an alert. Only signals that raised the fraud rate clearly in the
+    training period are named; the model's own top factors are always listed."""
     out = []
-    if f["cnt_10m"] >= 5:
-        out.append(f"velocity: {int(f['cnt_10m']) + 1} transactions in 10 minutes")
-    if f["amount_zscore"] > 5 or f["amount_ratio_mean"] > 8:
-        out.append(f"amount spike: {f['amount_ratio_mean']:.1f}x the card's average")
-    if f["speed_kmh"] > 900 and f["dist_last_km"] > 50:
-        out.append(f"impossible travel: {f['dist_last_km']:.0f} km in {f['secs_since_last'] / 60:.0f} min")
-    if f["is_night"] and f["amount_ratio_mean"] > 3:
-        out.append("large night-time purchase")
-    if f["dist_home_km"] > 1000:
-        out.append(f"{f['dist_home_km']:.0f} km from home")
+    if f["cnt_10m"] >= 3:
+        out.append(f"velocity: {int(f['cnt_10m']) + 1} payments in 10 minutes")
+    if f["category"] == CATEGORY_INDEX["C"]:
+        out.append("product C (about 3x the average fraud rate)")
+    if f["email_match"] == 1:
+        out.append("same payer and recipient email domain")
+    if factors:
+        out.append("top model factors: " + ", ".join(factor_label(n) for n in factors))
     return out or ["model score only"]
 
 
@@ -115,8 +128,14 @@ def main():
             feats = [process(t, states[t["card_id"]]) for t in txns]
             X = np.array([to_vector(f) for f in feats], dtype=np.float32)
             scores = booster.predict(xgb.DMatrix(X, feature_names=FEATURE_NAMES))
+            flagged = [i for i, s in enumerate(scores) if s >= threshold]
+            contribs = {}
+            if flagged:  # per-alert explanations; only alerts pay this cost
+                c = booster.predict(xgb.DMatrix(X[flagged], feature_names=FEATURE_NAMES),
+                                    pred_contribs=True)
+                contribs = {i: row for i, row in zip(flagged, c, strict=True)}
             now = time.time()
-            for t, f, s in zip(txns, feats, scores, strict=True):
+            for i, (t, f, s) in enumerate(zip(txns, feats, scores, strict=True)):
                 s = float(s)
                 alert = s >= threshold
                 out = {"txn_id": t["txn_id"], "card_id": t["card_id"], "ts": t["ts"],
@@ -126,7 +145,7 @@ def main():
                        "features": {k: round(float(f[k]), 3) for k in DRIFT_FEATURES}}
                 producer.produce("scores", key=t["card_id"], value=json.dumps(out))
                 if alert:
-                    out["reasons"] = explain(f)
+                    out["reasons"] = explain(f, top_factors(contribs[i]))
                     producer.produce("fraud-alerts", key=t["card_id"], value=json.dumps(out))
                     ALERTS.inc()
                 if t.get("sent_at"):
