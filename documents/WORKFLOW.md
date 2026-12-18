@@ -176,7 +176,7 @@ npm run dev -- -p 3001   # development server with live reload, http://localhost
 npm run build            # static site in out/
 npm run lint
 ```
-Deployment: the site is hosted on Vercel. From `frontend/`, run `vercel login` once, then `vercel deploy --prod`. Vercel builds the site and publishes the static files.
+Deployment: the site is hosted on Vercel at https://autoscaled-fraud-inference.vercel.app. From `frontend/`, run `vercel login` once, then `vercel deploy --prod --project autoscaled-fraud-inference`. Vercel builds the site and publishes the static files.
 
 ---
 

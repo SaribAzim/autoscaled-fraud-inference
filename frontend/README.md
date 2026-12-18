@@ -25,4 +25,4 @@ A "Live" button appears while the API answers. If the connection drops, the page
 
 ## Deployment
 
-The site is hosted on Vercel and deployed from this folder with the Vercel CLI: `vercel login` once, then `vercel deploy --prod`. For another static host, run `npm run build` and upload `out/`. Set `NEXT_PUBLIC_BASE_PATH` when serving from a sub-path.
+The site is hosted on Vercel at https://autoscaled-fraud-inference.vercel.app and deployed from this folder with the Vercel CLI: `vercel login` once, then `vercel deploy --prod --project autoscaled-fraud-inference`. For another static host, run `npm run build` and upload `out/`. Set `NEXT_PUBLIC_BASE_PATH` when serving from a sub-path.

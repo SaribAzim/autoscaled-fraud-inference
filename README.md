@@ -1,5 +1,7 @@
 # Autoscaled Fraud Inference on Kafka and Kubernetes
 
+**Live site:** https://autoscaled-fraud-inference.vercel.app
+
 Real-time fraud scoring for card payments. A machine learning model scores every payment as it arrives on a Kafka stream, and Kubernetes (with KEDA) adds or removes scoring pods as traffic changes.
 
 The model is trained and tested on **590,540 real, anonymized e-commerce payments** from the [IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection) dataset, provided by Vesta Corporation.
