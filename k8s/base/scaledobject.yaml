@@ -7,8 +7,8 @@
 #  - consumer lag: reacts to a backlog (the system is behind)
 #  - incoming message rate: sizes steady load. Lag alone is not enough: once enough pods are
 #    running, lag falls near zero, which would make KEDA scale in while the load is still there.
-#    (Requires the Prometheus from k8s/monitoring.) 3000 msgs/s/pod is conservative: one pod at its
-#    500m CPU limit showed roughly 4000-7500 msgs/s in the recorded runs.
+#    (Requires the Prometheus from k8s/monitoring.) In the recorded run a pod at its 500m CPU limit
+#    peaked near 2800 msgs/s, so at 3000 per pod the lag trigger adds the last few pods.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
