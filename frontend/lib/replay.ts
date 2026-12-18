@@ -1,4 +1,4 @@
-// Types and loaders for the recorded runs in /public/replay (built by scripts/build_replay.py).
+// Types for the recorded runs in /public/replay (built by scripts/build_replay.py).
 
 export type StreamEvent = {
   id: number;
@@ -63,13 +63,7 @@ export type ModelData = {
   test_fraud_rate: number;
   xgboost: Metrics & { pr_auc: number; roc_auc: number };
   rules: Metrics;
+  unseen_cards: Metrics & { pr_auc: number; rows: number };
+  split_days: { train: string; val: string; test: string };
   importance: [string, number][];
 };
-
-const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-
-export async function loadReplay<T>(name: string): Promise<T> {
-  const res = await fetch(`${base}/replay/${name}.json`);
-  if (!res.ok) throw new Error(`failed to load ${name}`);
-  return res.json() as Promise<T>;
-}
