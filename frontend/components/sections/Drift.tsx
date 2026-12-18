@@ -1,116 +1,63 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
-import SectionHeading from "@/components/ui/SectionHeading";
-import ReplayBadge from "@/components/ui/ReplayBadge";
-import MagneticButton from "@/components/ui/MagneticButton";
-import { useReplayData } from "@/hooks/useReplay";
+import { useState } from "react";
+import DataTable from "@/components/ui/DataTable";
+import LineChart from "@/components/ui/LineChart";
+import Panel from "@/components/ui/Panel";
+import Section from "@/components/ui/Section";
 import type { DriftData } from "@/lib/replay";
+import json from "@/public/replay/drift.json";
 
-const MAX = 1.2;
-
-function Gauge({ value, label, threshold }: { value: number; label: string; threshold: number }) {
-  const frac = Math.min(value / MAX, 1);
-  const angle = -90 + frac * 180;
-  const hot = value > threshold;
-  const arc = (a0: number, a1: number, r: number) => {
-    const p = (a: number) => [100 + r * Math.cos(((a - 180) * Math.PI) / 180), 100 + r * Math.sin(((a - 180) * Math.PI) / 180)];
-    const [x0, y0] = p(a0), [x1, y1] = p(a1);
-    return `M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y1}`;
-  };
-  const toAngle = (v: number) => (Math.min(v, MAX) / MAX) * 180;
-  return (
-    <div className={`glass rounded-3xl p-5 transition-colors ${hot ? "border-danger/60" : ""}`}>
-      <svg viewBox="0 0 200 120" className="mx-auto w-full max-w-xs" role="img" aria-label={`${label} PSI ${value.toFixed(2)}`}>
-        <path d={arc(0, toAngle(0.1), 80)} stroke="#86efac" strokeWidth="12" fill="none" opacity="0.55" />
-        <path d={arc(toAngle(0.1), toAngle(threshold), 80)} stroke="#fbbf24" strokeWidth="12" fill="none" opacity="0.55" />
-        <path d={arc(toAngle(threshold), 180, 80)} stroke="#fb7185" strokeWidth="12" fill="none" opacity="0.55" />
-        <g style={{ transform: `rotate(${angle}deg)`, transformOrigin: "100px 100px", transition: "transform 0.9s cubic-bezier(0.34, 1.4, 0.5, 1)" }}>
-          <line x1="100" y1="100" x2="100" y2="34" stroke={hot ? "#fb7185" : "#5eead4"} strokeWidth="3" strokeLinecap="round" />
-        </g>
-        <circle cx="100" cy="100" r="6" fill="#e8ecf6" />
-      </svg>
-      <p className="-mt-2 text-center font-mono text-xs uppercase tracking-wider text-muted">{label}</p>
-      <p className={`text-center text-3xl font-semibold tabular-nums ${hot ? "text-danger" : "text-text"}`}>{value.toFixed(2)}</p>
-    </div>
-  );
-}
+const { samples, shift_detected_at: detected, threshold } = json as DriftData;
+const before = samples.filter((x) => x.t < detected - 10).map((x) => x.psi_amount ?? 0);
+const peak = Math.max(...samples.map((x) => x.psi_amount ?? 0));
+const scorePeak = Math.max(...samples.map((x) => x.psi_score ?? 0));
 
 export default function Drift() {
-  const data = useReplayData<DriftData>("drift");
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const raf = useRef(0);
-  const samples = data?.samples ?? [];
-  const end = samples.length ? samples[samples.length - 1].t : 0;
-  const SPEED = 8;
-  // start a few seconds before the shift so the viewer sees the "normal" state first
-  const begin = data ? Math.max(0, data.shift_detected_at - 30) : 0;
-
-  useEffect(() => {
-    if (!playing || !end) return;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      setT((p) => {
-        const n = p + dt * SPEED;
-        if (n >= end) {
-          setPlaying(false);
-          return end;
-        }
-        return n;
-      });
-      raf.current = requestAnimationFrame(tick);
-    };
-    raf.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf.current);
-  }, [playing, end]);
-
-  const idx = data ? Math.min(samples.length - 1, Math.floor(t / data.interval_s)) : 0;
-  const cur = samples[idx];
-  const amount = cur?.psi_amount ?? 0;
-  const score = cur?.psi_score ?? 0;
-  const threshold = data?.threshold ?? 0.25;
-  const drifting = amount > threshold;
-
+  const [hover, setHover] = useState<number | null>(null);
   return (
-    <section id="drift" className="relative px-6 py-28">
-      <div className="mx-auto max-w-6xl">
-        <SectionHeading eyebrow="Drift monitoring" title={<>Notice when the world <span className="gradient-text">changes</span>.</>}>
-          Fraudsters adapt. The monitor compares live data with what the model was trained on using the Population
-          Stability Index (PSI): under 0.1 is stable, over 0.25 means it is time to investigate.
-        </SectionHeading>
-        <div className="mb-6 flex flex-wrap items-center gap-3">
-          <ReplayBadge />
-          <MagneticButton
-            onClick={() => {
-              setT(begin);
-              setPlaying(true);
-            }}
-            cursor="Shift"
-            className="!py-2.5"
-          >
-            {playing ? "Replaying…" : "Shift the data"}
-          </MagneticButton>
-        </div>
-        <div className="grid gap-6 md:grid-cols-[1fr_1fr_1.2fr]">
-          <Gauge value={amount} label="amount PSI" threshold={threshold} />
-          <Gauge value={score} label="model score PSI" threshold={threshold} />
-          <div className={`glass flex flex-col justify-center rounded-3xl p-6 transition-colors ${drifting ? "border-danger/60 bg-danger/10" : ""}`}>
-            <p className="font-mono text-[11px] uppercase tracking-wider text-muted">Status</p>
-            <motion.p key={String(drifting)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className={`mt-2 text-2xl font-semibold ${drifting ? "text-danger" : "text-ok"}`}>
-              {drifting ? "Drift detected" : t > 0 || playing ? "Stable" : "Press the button"}
-            </motion.p>
-            <p className="mt-3 text-sm leading-relaxed text-muted">
-              {drifting
-                ? "Transaction amounts are now about 3× larger than anything seen in training, so the amount distribution has shifted far past the 0.25 alert line."
-                : "Live amounts, velocity and locations still match the training baseline."}
-            </p>
-          </div>
+    <Section
+      id="drift"
+      shaded
+      title="Drift monitoring"
+      intro="A model loses accuracy when live payments stop resembling the data it learned from. The monitor compares the two every ten seconds using the population stability index (PSI), where 0 means no difference."
+    >
+      <div className="grid gap-6 lg:grid-cols-[1.7fr_1fr]">
+        <Panel className="p-5">
+          <LineChart
+            label="Difference from the reference data (PSI)"
+            times={samples.map((x) => x.t)}
+            height={260}
+            format={(v) => v.toFixed(2)}
+            limit={{ value: threshold, label: `Alert above ${threshold}` }}
+            hover={hover}
+            onHover={setHover}
+            series={[
+              { name: "Payment amount", color: "var(--accent)", values: samples.map((x) => x.psi_amount) },
+              { name: "Model score", color: "var(--series2)", values: samples.map((x) => x.psi_score) },
+            ]}
+          />
+        </Panel>
+        <div className="space-y-3 text-sm text-muted">
+          <h3 className="text-base font-semibold text-text">What the test shows</h3>
+          <p>
+            Normal payments stay below {(Math.ceil(Math.max(...before) * 100) / 100).toFixed(2)}. Then every amount is
+            tripled and 40% of payments switch to another product type.
+          </p>
+          <p>
+            The alert is raised {Math.round(detected)} seconds into the recording, and the amount index reaches{" "}
+            {peak.toFixed(2)}.
+          </p>
+          <p>
+            The distribution of model scores barely moves ({scorePeak.toFixed(2)} at most). Watching scores alone would
+            have missed this change, which is why the input data is monitored too.
+          </p>
         </div>
       </div>
-    </section>
+      <DataTable
+        head={["Time (s)", "Payment amount PSI", "Model score PSI"]}
+        rows={samples.map((x) => [Math.round(x.t), x.psi_amount?.toFixed(3) ?? "–", x.psi_score?.toFixed(3) ?? "–"])}
+      />
+    </Section>
   );
 }
